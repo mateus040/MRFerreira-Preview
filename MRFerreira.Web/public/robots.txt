@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://https://mrferreirarepresentacao.com.br/sitemap.xml

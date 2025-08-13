@@ -1,0 +1,550 @@
+<?php
+
+namespace App\Http\Controllers\Product;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\{
+    Product\StoreRequest,
+    PaginateRequest,
+};
+use App\Http\Resources\Product\{
+    IndexResource,
+    ShowResource,
+};
+use App\Models\Product;
+use Illuminate\Support\Str;
+use App\Services\FirebaseStorageService;
+use Illuminate\Http\JsonResponse;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\{
+    AnonymousResourceCollection,
+    JsonResource,
+};
+use Illuminate\Http\Response;
+use Throwable;
+
+/**
+ * @OA\Tag(
+ *     name="Products",
+ * )
+ */
+class ProductController extends Controller
+{
+    protected $firebaseStorage;
+
+    public function __construct(FirebaseStorageService $firebaseStorage)
+    {
+        $this->firebaseStorage = $firebaseStorage;
+    }
+
+    /**
+     * @OA\Get(
+     *     path="/api/products",
+     *     tags={"Products"},
+     *     summary="Listar produtos com paginação",
+     *     description="Retorna uma lista paginada de produtos",
+     *     security={{"bearerAuth": {}}},
+     *     @OA\Parameter(
+     *         name="page",
+     *         in="query",
+     *         required=false,
+     *         description="Número da página",
+     *         @OA\Schema(type="integer")
+     *     ),
+     *     @OA\Parameter(
+     *         name="per_page",
+     *         in="query",
+     *         required=false,
+     *         description="Número de itens por página (10 a 100)",
+     *         @OA\Schema(type="integer")
+     *     ),
+     *     @OA\Response(
+     *         response=200,
+     *         description="OK",
+     *         @OA\JsonContent(
+     *             type="object",
+     *             @OA\Property(
+     *                 property="data",
+     *                 type="array",
+     *                 @OA\Items(
+     *                     type="object",
+     *                     @OA\Property(property="id", type="integer"),
+     *                     @OA\Property(property="name", type="string"),
+     *                     @OA\Property(property="description", type="string"),
+     *                     @OA\Property(property="length", type="string"),
+     *                     @OA\Property(property="height", type="string"),
+     *                     @OA\Property(property="depth", type="string"),
+     *                     @OA\Property(property="weight", type="string"),
+     *                     @OA\Property(property="line", type="string"),
+     *                     @OA\Property(property="materials", type="string"),
+     *                     @OA\Property(property="photo", type="string"),
+     *                     @OA\Property(property="foto_url", type="string"),
+     *                     @OA\Property(
+     *                         property="provider",
+     *                         type="object",
+     *                         @OA\Property(property="id", type="integer"),
+     *                         @OA\Property(property="name", type="string"),
+     *                         @OA\Property(property="cnpj", type="string"),
+     *                         @OA\Property(property="email", type="string"),
+     *                         @OA\Property(property="phone", type="string"),
+     *                         @OA\Property(property="cellphone", type="string"),
+     *                         @OA\Property(property="logo", type="string"),
+     *                         @OA\Property(property="logo_url", type="string"),
+     *                         @OA\Property(property="catalog_url", type="string"),
+     *                         @OA\Property(
+     *                             property="address",
+     *                             type="object",
+     *                             @OA\Property(property="zipcode", type="string"),
+     *                             @OA\Property(property="street", type="string"),
+     *                             @OA\Property(property="neighborhood", type="string"),
+     *                             @OA\Property(property="number", type="string"),
+     *                             @OA\Property(property="state", type="string"),
+     *                             @OA\Property(property="city", type="string"),
+     *                             @OA\Property(property="complement", type="string")
+     *                         ),
+     *                         @OA\Property(property="created_at", type="string", format="date-time", example="2024-07-25T15:30:00")
+     *                     ),
+     *                     @OA\Property(
+     *                         property="category",
+     *                         type="object",
+     *                         @OA\Property(property="id", type="integer"),
+     *                         @OA\Property(property="name", type="string"),
+     *                         @OA\Property(property="created_at", type="string", format="date-time", example="2024-07-25T15:30:00")
+     *                     ),
+     *                     @OA\Property(property="created_at", type="string", format="date-time", example="2024-07-25T15:30:00")
+     *                 )
+     *             ),
+     *             @OA\Property(
+     *                 property="links",
+     *                 type="object",
+     *                 @OA\Property(property="first", type="string"),
+     *                 @OA\Property(property="last", type="string"),
+     *                 @OA\Property(property="prev", type="string", nullable=true),
+     *                 @OA\Property(property="next", type="string", nullable=true)
+     *             ),
+     *             @OA\Property(
+     *                 property="meta",
+     *                 type="object",
+     *                 @OA\Property(property="current_page", type="integer"),
+     *                 @OA\Property(property="from", type="integer"),
+     *                 @OA\Property(property="last_page", type="integer"),
+     *                 @OA\Property(
+     *                     property="links",
+     *                     type="array",
+     *                     @OA\Items(
+     *                         type="object",
+     *                         @OA\Property(property="url", type="string"),
+     *                         @OA\Property(property="label", type="string"),
+     *                         @OA\Property(property="active", type="boolean")
+     *                     )
+     *                 ),
+     *                 @OA\Property(property="path", type="string"),
+     *                 @OA\Property(property="per_page", type="integer"),
+     *                 @OA\Property(property="to", type="integer"),
+     *                 @OA\Property(property="total", type="integer")
+     *             )
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=401,
+     *         description="Unauthorized"
+     *     )
+     * )
+     */
+
+    public function index(PaginateRequest $request): AnonymousResourceCollection
+    {
+        $perPage = $request->validated()['per_page'] ?? 10;
+
+        $products = Product::with(['provider', 'category'])
+            ->orderBy('created_at', 'desc')
+            ->paginate(perPage: $perPage);
+
+        return IndexResource::collection($products);
+    }
+
+    /**
+     * @OA\Post(
+     *     path="/api/products",
+     *     tags={"Products"},
+     *     summary="Cadastrar um novo produto",
+     *     @OA\RequestBody(
+     *         required=true,
+     *         @OA\JsonContent(
+     *             required={"name", "description", "photo", "id_provider", "id_category"},
+     *             @OA\Property(property="name", type="string", example="Produto 1"),
+     *             @OA\Property(property="description", type="string", example="Descrição do produto"),
+     *             @OA\Property(property="length", type="string", example="10"),
+     *             @OA\Property(property="height", type="string", example="10"),
+     *             @OA\Property(property="depth", type="string", example="10"),
+     *             @OA\Property(property="weight", type="string", example="10"),
+     *             @OA\Property(property="line", type="string", example="Linha do produto"),
+     *             @OA\Property(property="materials", type="string", example="Materiais do produto"),
+     *             @OA\Property(property="photo", type="string", format="binary"),
+     *             @OA\Property(property="id_provider", type="integer", example=0),
+     *             @OA\Property(property="id_category", type="integer", example=0),
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=201,
+     *         description="Created",
+     *         @OA\JsonContent(
+     *             type="object",
+     *             @OA\Property(
+     *                 property="data",
+     *                 type="object",
+     *                 @OA\Property(property="id", type="integer"),
+     *             )
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=401,
+     *         description="Unauthorized",
+     *         content={
+     *             @OA\MediaType(
+     *                 mediaType="application/json",
+     *                 @OA\Schema(
+     *                     type="object",
+     *                     @OA\Property(property="message", type="string"),
+     *                 )
+     *             )
+     *         }
+     *     ),
+     *     @OA\Response(
+     *         response=422,
+     *         description="Unprocessable Content",
+     *         content={
+     *             @OA\MediaType(
+     *                 mediaType="application/json",
+     *                 @OA\Schema(
+     *                     type="object",
+     *                     @OA\Property(property="message", type="string"),
+     *                     @OA\Property(
+     *                         property="errors",
+     *                         type="object",
+     *                         @OA\Property(
+     *                             property="field",
+     *                             type="array",
+     *                             items=@OA\Items(type="string")
+     *                         )
+     *                     )
+     *                 )
+     *             )
+     *         }
+     *     ),
+     *     security={{"bearerAuth": {}}}
+     * )
+     */
+    public function store(StoreRequest $request): JsonResponse
+    {
+        $validated = $request->validated();
+
+        DB::beginTransaction();
+
+        try {
+            $imageName = Str::random(32) . "." . $validated['photo']->getClientOriginalExtension();
+
+            $this
+                ->firebaseStorage
+                ->uploadFile($validated['photo'], $imageName);
+
+            $product = Product::create([
+                'name' => $validated['name'],
+                'description' => $validated['description'],
+                'length' => $validated['length'] ?? "",
+                'height' => $validated['height'] ?? "",
+                'depth' => $validated['depth'] ?? "",
+                'weight' => $validated['weight'] ?? "",
+                'line' => $validated['line'] ?? "",
+                'materials' => $validated['materials'] ?? "",
+                'photo' => $imageName,
+                'id_provider' => $validated['id_provider'],
+                'id_category' => $validated['id_category'],
+            ]);
+
+            DB::commit();
+
+            return response()->json([
+                'data' => [
+                    'id' => $product->id,
+                ],
+            ], HttpResponse::HTTP_CREATED);
+        } catch (Throwable $th) {
+            DB::rollBack();
+
+            throw $th;
+        }
+    }
+
+    /**
+     * @OA\Get(
+     *     path="/api/products/{product}",
+     *     tags={"Products"},
+     *     summary="Visualizar os dados de um produto",
+     *     @OA\Parameter(
+     *         name="product",
+     *         in="path",
+     *         required=true,
+     *         @OA\Schema(type="integer")
+     *     ),
+     *     @OA\Response(
+     *         response=200,
+     *         description="OK",
+     *         @OA\JsonContent(
+     *             type="object",
+     *             @OA\Property(
+     *                 property="data",
+     *                 type="object",
+     *                     @OA\Property(property="id", type="integer"),
+     *                     @OA\Property(property="name", type="string"),
+     *                     @OA\Property(property="description", type="string"),
+     *                     @OA\Property(property="length", type="string"),
+     *                     @OA\Property(property="height", type="string"),
+     *                     @OA\Property(property="depth", type="string"),
+     *                     @OA\Property(property="weight", type="string"),
+     *                     @OA\Property(property="line", type="string"),
+     *                     @OA\Property(property="materials", type="string"),
+     *                     @OA\Property(property="photo", type="string"),
+     *                     @OA\Property(property="foto_url", type="string"),
+     *                     @OA\Property(
+     *                         property="provider",
+     *                         type="object",
+     *                         @OA\Property(property="id", type="integer"),
+     *                         @OA\Property(property="name", type="string"),
+     *                         @OA\Property(property="cnpj", type="string"),
+     *                         @OA\Property(property="email", type="string"),
+     *                         @OA\Property(property="phone", type="string"),
+     *                         @OA\Property(property="cellphone", type="string"),
+     *                         @OA\Property(property="logo", type="string"),
+     *                         @OA\Property(property="logo_url", type="string"),
+     *                         @OA\Property(property="catalog_url", type="string"),
+     *                         @OA\Property(
+     *                             property="address",
+     *                             type="object",
+     *                             @OA\Property(property="zipcode", type="string"),
+     *                             @OA\Property(property="street", type="string"),
+     *                             @OA\Property(property="neighborhood", type="string"),
+     *                             @OA\Property(property="number", type="string"),
+     *                             @OA\Property(property="state", type="string"),
+     *                             @OA\Property(property="city", type="string"),
+     *                             @OA\Property(property="complement", type="string")
+     *                         ),
+     *                         @OA\Property(property="created_at", type="string", format="date-time", example="2024-07-25T15:30:00")
+     *                     ),
+     *                     @OA\Property(
+     *                         property="category",
+     *                         type="object",
+     *                         @OA\Property(property="id", type="integer"),
+     *                         @OA\Property(property="name", type="string"),
+     *                         @OA\Property(property="created_at", type="string", format="date-time", example="2024-07-25T15:30:00")
+     *                     ),
+     *                     @OA\Property(property="created_at", type="string", format="date-time", example="2024-07-25T15:30:00")
+     *             )
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=404,
+     *         description="Not Found",
+     *         content={
+     *             @OA\MediaType(
+     *                 mediaType="application/json",
+     *                 @OA\Schema(
+     *                     type="object",
+     *                     @OA\Property(property="message", type="string")
+     *                 )
+     *             )
+     *         }
+     *     ),
+     *     security={{"bearerAuth": {}}}
+     * )
+     */
+    public function show(Product $product): JsonResource
+    {
+        return app(ShowResource::class, ['resource' => $product]);
+    }
+
+    /**
+     * @OA\Put(
+     *     path="/api/products/{product}",
+     *     tags={"Products"},
+     *     summary="Atualizar um produto",
+     *     @OA\Parameter(
+     *         name="product",
+     *         in="path",
+     *         required=true,
+     *         @OA\Schema(type="integer")
+     *     ),
+     *     @OA\RequestBody(
+     *         required=true,
+     *         @OA\JsonContent(
+     *             required={"name", "description", "photo", "id_provider", "id_category"},
+     *             @OA\Property(property="name", type="string", example="Produto 1"),
+     *             @OA\Property(property="description", type="string", example="Descrição do produto"),
+     *             @OA\Property(property="length", type="string", example="10"),
+     *             @OA\Property(property="height", type="string", example="10"),
+     *             @OA\Property(property="depth", type="string", example="10"),
+     *             @OA\Property(property="weight", type="string", example="10"),
+     *             @OA\Property(property="line", type="string", example="Linha do produto"),
+     *             @OA\Property(property="materials", type="string", example="Materiais do produto"),
+     *             @OA\Property(property="photo", type="string", format="binary"),
+     *             @OA\Property(property="id_provider", type="integer", example=0),
+     *             @OA\Property(property="id_category", type="integer", example=0),
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=204,
+     *         description="No Content",
+     *         @OA\JsonContent(type="object", additionalProperties=false)
+     *     ),
+     *     @OA\Response(
+     *         response=401,
+     *         description="Unauthorized",
+     *         content={
+     *             @OA\MediaType(
+     *                 mediaType="application/json",
+     *                 @OA\Schema(
+     *                     type="object",
+     *                     @OA\Property(property="message", type="string"),
+     *                 )
+     *             )
+     *         }
+     *     ),
+     *     @OA\Response(
+     *         response=404,
+     *         description="Not Found",
+     *         content={
+     *             @OA\MediaType(
+     *                 mediaType="application/json",
+     *                 @OA\Schema(
+     *                     type="object",
+     *                     @OA\Property(property="message", type="string")
+     *                 )
+     *             )
+     *         }
+     *     ),
+     *     @OA\Response(
+     *         response=422,
+     *         description="Unprocessable Content",
+     *         content={
+     *             @OA\MediaType(
+     *                 mediaType="application/json",
+     *                 @OA\Schema(
+     *                     type="object",
+     *                     @OA\Property(property="message", type="string"),
+     *                     @OA\Property(
+     *                         property="errors",
+     *                         type="object",
+     *                         @OA\Property(
+     *                             property="field",
+     *                             type="array",
+     *                             items=@OA\Items(type="string")
+     *                         )
+     *                     )
+     *                 )
+     *             )
+     *         }
+     *     ),
+     *     security={{"bearerAuth": {}}}
+     * )
+     */
+    public function update(StoreRequest $request, Product $product): Response
+    {
+        $validated = $request->validated();
+
+        DB::beginTransaction();
+
+        try {
+            $product->update([
+                'name' => $validated['name'],
+                'description' => $validated['description'],
+                'length' => $validated['length'] ?? "",
+                'height' => $validated['height'] ?? "",
+                'depth' => $validated['depth'] ?? "",
+                'weight' => $validated['weight'] ?? "",
+                'line' => $validated['line'] ?? "",
+                'materials' => $validated['materials'] ?? "",
+                'id_provider' => $validated['id_provider'],
+                'id_category' => $validated['id_category'],
+            ]);
+
+            if ($request->hasFile('photo')) {
+                $this
+                    ->firebaseStorage
+                    ->deleteFile($product->photo);
+
+                $imageName = Str::random(32) . "." . $validated['photo']->getClientOriginalExtension();
+
+                $this
+                    ->firebaseStorage
+                    ->uploadFile($validated['photo'], $imageName);
+
+                $product->update(['photo' => $imageName]);
+            }
+
+            DB::commit();
+
+            return response()->noContent();
+        } catch (Throwable $th) {
+            DB::rollBack();
+
+            throw $th;
+        }
+    }
+
+    /**
+     * @OA\Delete(
+     *     path="/api/products/{product}",
+     *     tags={"Products"},
+     *     summary="Deletar um produto",
+     *     @OA\Parameter(
+     *         name="product",
+     *         in="path",
+     *         required=true,
+     *         @OA\Schema(type="integer")
+     *     ),
+     *     @OA\Response(
+     *         response=204,
+     *         description="No Content",
+     *         @OA\JsonContent(type="object", additionalProperties=false)
+     *     ),
+     *     @OA\Response(
+     *         response=401,
+     *         description="Unauthorized",
+     *         content={
+     *             @OA\MediaType(
+     *                 mediaType="application/json",
+     *                 @OA\Schema(
+     *                     type="object",
+     *                     @OA\Property(property="message", type="string"),
+     *                 )
+     *             )
+     *         }
+     *     ),
+     *     @OA\Response(
+     *         response=404,
+     *         description="Not Found",
+     *         content={
+     *             @OA\MediaType(
+     *                 mediaType="application/json",
+     *                 @OA\Schema(
+     *                     type="object",
+     *                     @OA\Property(property="message", type="string")
+     *                 )
+     *             )
+     *         }
+     *     ),
+     *     security={{"bearerAuth": {}}}
+     * )
+     */
+    public function destroy(Product $product): Response
+    {
+        $this
+            ->firebaseStorage
+            ->deleteFile($product->photo);
+
+        $product->delete();
+
+        return response()->noContent();
+    }
+}
